@@ -126,6 +126,7 @@ test('fixed argv, cwd and an exact minimal environment, set by the gateway only'
     assert.equal(info.argv[0], '-p');
     assert.deepEqual(info.argv.slice(1, 4), ['--agent', 'apollo', '--no-session-persistence']);
     assert.ok(info.argv.includes('dontAsk'));
+    assert.equal(info.argv.filter((a) => a === '--disable-slash-commands').length, 1);
     const allowList = info.argv[info.argv.indexOf('--allowedTools') + 1].split(',');
     const denyList = info.argv[info.argv.indexOf('--disallowedTools') + 1].split(',');
     assert.equal(allowList.includes('Bash'), false, 'the argv no longer lists Bash as allowed');
@@ -184,6 +185,7 @@ test('argv has no photo dir without photos and the env builder ignores everythin
   const cfg = { dataDir: '/path/to/data', users: USERS };
   const argv = buildArgv(cfg, { user: 'bob', runId: 'run-bbbbbbbb', photos: [] });
   assert.deepEqual(argv.filter((a) => a === '--add-dir').length, 1);
+  assert.equal(argv.filter((a) => a === '--disable-slash-commands').length, 1);
   assert.deepEqual(
     buildEnv(cfg, 'bob', 'run-bbbbbbbb', { PATH: '/bin', HOME: '/h', SECRET: 'x', LANG: 'C' }),
     {

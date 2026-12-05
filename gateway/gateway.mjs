@@ -131,6 +131,7 @@ export function buildArgv(cfg, { user, runId, photos }) {
     'stream-json',
     '--verbose',
     '--include-partial-messages',
+    '--disable-slash-commands',
     '--permission-mode',
     'dontAsk',
     '--allowedTools',

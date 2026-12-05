@@ -2,7 +2,7 @@
 
 A small private web chat for talking to a coaching agent. Each person signs in through Cloudflare Access, sees only their own chats, can send food photos and screenshots, and installs the app on Android as a PWA (home-screen icon, full screen, camera and gallery upload).
 
-The app is a thin wrapper. The agent itself (Claude Code, `--agent apollo`) runs headless on the host, one run per message, with the agent's existing instructions, rules and per-user memory folder. There is no second copy of the agent.
+The app is a thin wrapper. The agent itself (Claude Code, `--agent apollo`) runs headless on the host, one run per message, with the agent's existing instructions, rules and per-user memory folder, and is launched with skills and slash commands disabled (see [`docs/HOOK.md`](docs/HOOK.md)). There is no second copy of the agent.
 
 ## Architecture
 
