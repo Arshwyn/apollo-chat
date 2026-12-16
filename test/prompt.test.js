@@ -36,7 +36,7 @@ test('note and photo saving point at the one day file per day', () => {
   assert.ok(!p.includes('saved note'));
   assert.ok(!p.includes("save a short dated note in that user's history folder"));
   assert.ok(!p.includes('`Intake:` line'));
-  assert.match(p, /profile changes are only proposed, never applied without approval/);
+  assert.match(p, /profile changes are only proposed, never applied without approval, unless this user.s own MEMORY\.md grants standing approval/);
 });
 
 test('the prompt names only the one user', () => {
