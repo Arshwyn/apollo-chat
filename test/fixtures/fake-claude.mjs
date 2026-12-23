@@ -32,7 +32,7 @@ if (msg.startsWith('SLEEP')) {
   delta('\n\nmail: none\ntemp: clean');
   out({ type: 'result', subtype: 'success', is_error: false, result: 'Answer text' });
 } else if (msg.startsWith('PHOTOS')) {
-  const files = [...prompt.matchAll(/^- (\/\S+)$/gm)].map((m) => m[1]);
+  const files = [...prompt.matchAll(/^- photo \d+ of \d+: (\/\S+)$/gm)].map((m) => m[1]);
   const seen = files.map((f) => fs.existsSync(f));
   delta(`photos:${seen.join(',')}`);
   out({ type: 'result', subtype: 'success', is_error: false, result: 'x' });
