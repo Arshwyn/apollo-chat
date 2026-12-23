@@ -61,7 +61,7 @@ export function buildPrompt({
   if (photoPaths.length) {
     parts.push(
       '',
-      'Attached photos are temporary: they are removed after a successful run, and in any case after the retention window if the run fails or is cancelled. You have read each one with the Read tool (see the top of this prompt); BEFORE replying, write the extracted numbers into the Intake (or Recovery) section of the day file as your rules require, with estimates marked with a range.',
+      'Attached photos are temporary: they are removed after a successful run, and in any case after the retention window if the run fails or is cancelled. Read each one with the Read tool (see the top of this prompt); BEFORE replying, write the extracted numbers into the Intake (or Recovery) section of the day file as your rules require, with estimates marked with a range.',
     );
   }
   if (history.length) {

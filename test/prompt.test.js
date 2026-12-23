@@ -19,6 +19,8 @@ test('the photo instruction states retention accurately and keeps the write-befo
   assert.ok(!p.includes('deleted when this run ends'));
   assert.ok(!/\d+\s*(h|hours)\b/i.test(p.split('Attached photos are temporary')[1].split('\n')[0]));
   assert.match(p, /BEFORE replying/);
+  assert.match(p, /Read each one with the Read tool \(see the top of this prompt\)/);
+  assert.ok(!p.includes('You have read each one'));
   assert.match(p, /\/path\/to\/tmp\/run-1\/photo-1\.jpg/);
 });
 
