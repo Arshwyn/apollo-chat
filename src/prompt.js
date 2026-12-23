@@ -37,7 +37,16 @@ export function buildPrompt({
   nowMs = Date.now(),
   timeZone = 'UTC',
 }) {
-  const parts = [
+  const n = photoPaths.length;
+  const parts = [];
+  if (n) {
+    parts.push(
+      `This message has ${n} attached photo${n === 1 ? '' : 's'}. The message text is often only part of the data; the photos hold the rest (MFP totals, meal photos, recovery screens). FIRST, before any other tool call or reply text, Read every photo listed below. Use their numbers. Never ask the user for a figure a photo may contain, and never say a value is unknown until you have read all ${n === 1 ? 'the photo' : 'photos'}. If a photo cannot be read, say so plainly in the reply.`,
+      ...photoPaths.map((p, i) => `- photo ${i + 1} of ${n}: ${p}`),
+      '',
+    );
+  }
+  parts.push(
     `Current date and time for this user: ${localClock(nowMs, timeZone)}. Use this as today for every date decision: the day-file folder (history/YYYY/MM/DD), "yesterday" and "today", and Onyx and Oura date arguments (the Oura sleep for today is the night that ended this morning). Ignore any other date you are shown, such as the host clock, which is UTC.`,
     '',
     `Chat message from the user \`${user}\`. This run is for exactly this user; their folder is \`${memoryRoot}/${user}/\`.`,
@@ -48,13 +57,11 @@ export function buildPrompt({
     'This is the chat channel (a phone screen). Reply in plain text, no tables wider than a few columns.',
     "Free chat: when the message contains a durable fact (an injury, a preference, a correction to one of your estimates, a goal change), add a short dated line to the Notes section of that user's day file (`history/YYYY/MM/DD/day.md`, the day being the user's local date from the clock line above) before replying; profile changes are only proposed, never applied without approval, unless this user's own MEMORY.md grants standing approval.",
     `Earlier chat is stored as text transcripts in \`${transcriptsDir}/\`. Search them only if the user asks about something said earlier; never read any chat database. Day files stay the source of truth for analysis.`,
-  ];
+  );
   if (photoPaths.length) {
     parts.push(
       '',
-      'Attached photos are temporary: they are removed after a successful run, and in any case after the retention window if the run fails or is cancelled. Read each one with the Read tool and, BEFORE replying, write the extracted numbers into the Intake (or Recovery) section of the day file as your rules require, with estimates marked with a range.',
-      'Attached photos:',
-      ...photoPaths.map((p) => `- ${p}`),
+      'Attached photos are temporary: they are removed after a successful run, and in any case after the retention window if the run fails or is cancelled. You have read each one with the Read tool (see the top of this prompt); BEFORE replying, write the extracted numbers into the Intake (or Recovery) section of the day file as your rules require, with estimates marked with a range.',
     );
   }
   if (history.length) {

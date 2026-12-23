@@ -22,8 +22,29 @@ test('the photo instruction states retention accurately and keeps the write-befo
   assert.match(p, /\/path\/to\/tmp\/run-1\/photo-1\.jpg/);
 });
 
+test('photos are announced first: count, numbered paths, read all before replying, never ask', () => {
+  const p = buildPrompt({ ...base, photoPaths: ['/path/to/tmp/run-1/a.jpg', '/path/to/tmp/run-1/b.jpg'] });
+  assert.match(p, /^This message has 2 attached photos\./);
+  assert.match(p, /FIRST, before any other tool call or reply text, Read every photo/);
+  assert.match(p, /Never ask the user for a figure a photo may contain/);
+  assert.match(p, /photo 1 of 2: \/path\/to\/tmp\/run-1\/a\.jpg/);
+  assert.match(p, /photo 2 of 2: \/path\/to\/tmp\/run-1\/b\.jpg/);
+  const at = p.indexOf('FIRST, before');
+  assert.ok(at < p.indexOf('Current date and time'));
+  assert.ok(at < p.indexOf('Free chat:'));
+  assert.ok(at < p.indexOf('\nMessage:\n'));
+});
+
+test('a single photo is announced in the singular', () => {
+  assert.match(
+    buildPrompt({ ...base, photoPaths: ['/path/to/tmp/a.jpg'] }),
+    /^This message has 1 attached photo\./,
+  );
+});
+
 test('without photos the prompt has no photo instruction', () => {
-  assert.ok(!buildPrompt(base).includes('Attached photos'));
+  const p = buildPrompt(base);
+  assert.ok(!p.includes('Attached photos') && !p.includes('attached photo'));
 });
 
 test('note and photo saving point at the one day file per day', () => {
