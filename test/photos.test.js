@@ -92,11 +92,11 @@ test('uploads in progress count against the cap, per user, and a failed one give
     burst.push(stage('alice', Buffer.from('not an image')));
     const other = stage('bob', photo);
     const results = await Promise.allSettled(burst);
+    await other;
     assert.deepEqual(
       results.map((r) => r.reason?.status ?? 'stored'),
       ['stored', 'stored', 429, 429, 429],
     );
-    await other;
     assert.equal(fs.readdirSync(path.join(dataDir, 'users', 'alice', 'tmp')).length, 2);
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
