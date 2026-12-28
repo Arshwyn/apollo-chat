@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import { startApp } from './api-helpers.js';
 import crypto from 'node:crypto';
 import os from 'node:os';
-import { photoRoutes, claimPhotos, MAX_MESSAGE_PHOTO_BYTES } from '../src/photos.js';
+import { photoRoutes, claimPhotos, stagePhoto, MAX_MESSAGE_PHOTO_BYTES } from '../src/photos.js';
 
 const jpeg = (w = 64) =>
   sharp({ create: { width: w, height: 32, channels: 3, background: '#777' } })
@@ -66,6 +66,40 @@ test('at most 8 unsent photos are staged per user', async () => {
     assert.equal((await t.call('bob', 'POST', '/api/photos', await jpeg())).status, 200);
   } finally {
     await t.close();
+  }
+});
+
+test('a user at the cap is refused before the image is decoded', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-cap-'));
+  try {
+    const stage = (buffer) => stagePhoto({ dataDir, user: 'alice', buffer, maxPhotos: 1 });
+    await stage(await jpeg());
+    // Undecodable bytes would be 415 if they reached the image code.
+    await assert.rejects(stage(Buffer.from('not an image')), { status: 429 });
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('uploads in progress count against the cap, per user, and a failed one gives its place back', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-cap-'));
+  try {
+    const stage = (user, buffer) => stagePhoto({ dataDir, user, buffer, maxPhotos: 2 });
+    await assert.rejects(stage('alice', Buffer.from('not an image')), { status: 415 });
+    const photo = await jpeg();
+    const burst = [1, 2, 3, 4].map(() => stage('alice', photo));
+    // Refusals happen before decoding, so bytes that cannot be decoded are refused the same way.
+    burst.push(stage('alice', Buffer.from('not an image')));
+    const other = stage('bob', photo);
+    const results = await Promise.allSettled(burst);
+    assert.deepEqual(
+      results.map((r) => r.reason?.status ?? 'stored'),
+      ['stored', 'stored', 429, 429, 429],
+    );
+    await other;
+    assert.equal(fs.readdirSync(path.join(dataDir, 'users', 'alice', 'tmp')).length, 2);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
 

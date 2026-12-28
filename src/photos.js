@@ -9,6 +9,8 @@ import { DEFAULT_MAX_PHOTOS } from './config.js';
 
 export const MAX_MESSAGE_PHOTO_BYTES = 25 * 1024 * 1024;
 const PHOTO_ID = /^[0-9a-f]{32}$/;
+// Uploads still being processed, per user tmp folder. Each one holds a place under the unsent-photo cap.
+const processing = new Map();
 
 export async function readBuffer(req, limit) {
   const chunks = [];
@@ -24,21 +26,32 @@ export async function readBuffer(req, limit) {
 // Stage one sanitised photo under users/<user>/tmp/stg-<id>/. Photos are transient: they exist only
 // until the run that uses them succeeds (or the TTL sweep removes them).
 export async function stagePhoto({ dataDir, user, buffer, maxPhotos = DEFAULT_MAX_PHOTOS }) {
-  let clean;
-  try {
-    clean = await sanitizeImage(buffer);
-  } catch (e) {
-    if (e instanceof ImageError) throw new HttpError(e.status, e.message);
-    throw e;
-  }
   const p = ensureUserDirs(dataDir, user);
+  // Checked and reserved before the image is decoded, with no await in between, so that neither a user at
+  // the cap nor a burst of concurrent uploads costs any processing beyond the cap.
+  const active = processing.get(p.tmp) ?? 0;
   const pending = fs.readdirSync(p.tmp).filter((n) => n.startsWith('stg-')).length;
-  if (pending >= maxPhotos) throw new HttpError(429, 'too many unsent photos');
-  const id = crypto.randomBytes(16).toString('hex');
-  const dir = path.join(p.tmp, `stg-${id}`);
-  fs.mkdirSync(dir, { mode: 0o700 });
-  fs.writeFileSync(path.join(dir, `${id}.${clean.ext}`), clean.buffer, { mode: 0o600 });
-  return id;
+  if (pending + active >= maxPhotos) throw new HttpError(429, 'too many unsent photos');
+  processing.set(p.tmp, active + 1);
+  try {
+    let clean;
+    try {
+      clean = await sanitizeImage(buffer);
+    } catch (e) {
+      if (e instanceof ImageError) throw new HttpError(e.status, e.message);
+      throw e;
+    }
+    const id = crypto.randomBytes(16).toString('hex');
+    const dir = path.join(p.tmp, `stg-${id}`);
+    fs.mkdirSync(dir, { mode: 0o700 });
+    fs.writeFileSync(path.join(dir, `${id}.${clean.ext}`), clean.buffer, { mode: 0o600 });
+    return id;
+  } finally {
+    // The written photo is counted on disk from here on, so its reserved place is given back.
+    const left = processing.get(p.tmp) - 1;
+    if (left) processing.set(p.tmp, left);
+    else processing.delete(p.tmp);
+  }
 }
 
 // The staged directory of one of the caller's own photos. The id must be 32 lowercase hex characters, the
