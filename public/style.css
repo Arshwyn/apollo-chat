@@ -538,6 +538,9 @@ button:disabled {
 }
 .log-row {
   display: flex;
+  /* wrap lets align-content centre the shared baseline in the row's height */
+  flex-wrap: wrap;
+  align-content: center;
   justify-content: space-between;
   align-items: baseline;
   gap: var(--space-3);
