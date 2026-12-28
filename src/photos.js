@@ -6,27 +6,42 @@ import { ensureUserDirs, userPaths } from './store.js';
 import { sanitizeImage, ImageError, MAX_IMAGE_BYTES } from './images.js';
 import { RUN_ID } from './files.js';
 import { DEFAULT_MAX_PHOTOS } from './config.js';
+import { createUploadGate } from './uploadGate.js';
 
 export const MAX_MESSAGE_PHOTO_BYTES = 25 * 1024 * 1024;
+// How long a granted upload may take to send its body; a stalled one must not keep its slot.
+export const UPLOAD_BODY_TIMEOUT_MS = 60_000;
 const PHOTO_ID = /^[0-9a-f]{32}$/;
 // Uploads still being processed, per user tmp folder. Each one holds a place under the unsent-photo cap.
 const processing = new Map();
 
-export async function readBuffer(req, limit) {
-  const chunks = [];
-  let size = 0;
-  try {
-    for await (const c of req) {
-      size += c.length;
-      if (size > limit) throw new HttpError(413, 'image too large');
-      chunks.push(c);
-    }
-  } catch (e) {
+// The whole body, up to `limit` bytes. On a refusal the rest of the body is discarded unread, so the client
+// still gets the answer.
+export function readBuffer(req, limit, timeoutMs = UPLOAD_BODY_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
     // A client that goes away mid-upload is not a server error.
-    if (e instanceof HttpError || !req.aborted) throw e;
-    throw new HttpError(400, 'upload interrupted');
-  }
-  return Buffer.concat(chunks);
+    const interrupted = () => new HttpError(400, 'upload interrupted');
+    if (req.aborted || (req.destroyed && !req.complete)) return reject(interrupted());
+    const chunks = [];
+    let size = 0;
+    const finish = (error) => {
+      clearTimeout(timer);
+      req.off('data', onData).off('end', onEnd).off('error', onError).off('close', onClose);
+      if (!error) return resolve(Buffer.concat(chunks));
+      req.resume();
+      reject(error);
+    };
+    const onData = (c) => {
+      size += c.length;
+      if (size > limit) finish(new HttpError(413, 'image too large'));
+      else chunks.push(c);
+    };
+    const onEnd = () => finish();
+    const onError = () => finish(interrupted());
+    const onClose = () => !req.complete && finish(interrupted());
+    const timer = setTimeout(() => finish(new HttpError(408, 'upload timed out')), timeoutMs);
+    req.on('data', onData).on('end', onEnd).on('error', onError).on('close', onClose);
+  });
 }
 
 // Takes one place under the user's unsent-photo cap, or throws 429. There is no await, so neither a user at
@@ -114,21 +129,28 @@ export function claimPhotos({ dataDir, user, runId, photoIds, maxPhotos = DEFAUL
   return paths;
 }
 
-export function photoRoutes({ config }) {
+export function photoRoutes({ config, bodyTimeoutMs = UPLOAD_BODY_TIMEOUT_MS }) {
+  const acquire = createUploadGate();
   return [
     [
       'POST',
       '/api/photos',
-      async ({ req, user }) => {
+      async ({ req, res, user }) => {
         // The place under the cap is taken before any of the body is read.
         const place = reservePhoto({
           dataDir: config.dataDir,
           user,
           maxPhotos: config.maxPhotosPerMessage,
         });
+        const gone = new AbortController();
+        res.once('close', () => gone.abort());
+        let done;
         try {
-          return { photoId: await place.store(await readBuffer(req, MAX_IMAGE_BYTES)) };
+          done = await acquire(user, gone.signal);
+          if (!done) throw new HttpError(400, 'upload interrupted');
+          return { photoId: await place.store(await readBuffer(req, MAX_IMAGE_BYTES, bodyTimeoutMs)) };
         } finally {
+          done?.();
           place.release();
         }
       },
