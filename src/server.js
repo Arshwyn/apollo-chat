@@ -32,6 +32,22 @@ export function securityHeaders(ancestor) {
   });
 }
 
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+// Whether a browser says the request comes from somewhere other than the app's own pages. Sec-Fetch-Site
+// describes the page that sent the request, not who frames it, so the framed app still counts as its own.
+// A browser without it sends Origin, which must name this host. Neither header means no browser.
+export function fromElsewhere({ headers }) {
+  const site = headers['sec-fetch-site'];
+  if (site !== undefined) return site !== 'same-origin' && site !== 'none';
+  if (headers.origin === undefined) return false;
+  try {
+    return new URL(headers.origin).host !== String(headers.host).toLowerCase();
+  } catch {
+    return true;
+  }
+}
+
 export function sendJson(res, headers, status, body) {
   const data = JSON.stringify(body);
   res.writeHead(status, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
@@ -105,6 +121,7 @@ export function createApp({
         return sendJson(res, headers, 200, { ok: true });
       }
       user = await authenticate(req);
+      if (!READ_METHODS.has(req.method) && fromElsewhere(req)) throw new HttpError(403, 'forbidden');
       const m = match(req.method, url.pathname);
       if (m.route) {
         routeName = m.route.template;
