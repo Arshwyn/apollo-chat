@@ -55,6 +55,14 @@ test('writes marked as coming from elsewhere are refused and change nothing', as
         assert.equal(r.status, 403, `${method} ${url} ${JSON.stringify(headers)}`);
       }
     }
+    const logged = t.logs.map((l) => JSON.parse(l)).filter((l) => l.status === 403);
+    assert.equal(logged.length, refused.length * 5);
+    assert.deepEqual([...new Set(logged.map((l) => l.route))].sort(), [
+      '/api/conversations',
+      '/api/conversations/:id',
+      '/api/me/data',
+      '/api/photos',
+    ]);
     assert.equal(await count(t), 1);
     const tmp = path.join(t.dataDir, 'users', 'alice', 'tmp');
     assert.deepEqual(fs.existsSync(tmp) ? fs.readdirSync(tmp) : [], []);
