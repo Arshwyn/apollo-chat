@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import sharp from 'sharp';
 import { startApp } from './api-helpers.js';
@@ -309,6 +310,64 @@ test('a HEIC upload stages one sanitised JPEG and writes no HEIC bytes anywhere'
     const corrupt = await t.call('alice', 'POST', '/api/photos', heic.subarray(0, 250));
     assert.equal(corrupt.status, 415);
     assert.equal(files(root).filter((f) => fs.statSync(path.join(root, f)).isFile()).length, 1);
+  } finally {
+    await t.close();
+  }
+});
+
+// Sends the headers and the first bytes of an upload and holds the rest back.
+function partialUpload(t, user, body, held = 1) {
+  const req = http.request(`${t.base}/api/photos`, {
+    method: 'POST',
+    headers: { 'x-test-user': user, 'content-type': 'image/jpeg', 'content-length': body.length },
+  });
+  const response = new Promise((resolve, reject) => {
+    req.on('response', (res) => {
+      let text = '';
+      res.on('data', (c) => (text += c));
+      res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(text) }));
+    });
+    req.on('error', reject);
+  });
+  response.catch(() => {});
+  req.write(body.subarray(0, body.length - held));
+  return { response, finish: () => req.end(body.subarray(body.length - held)), abort: () => req.destroy() };
+}
+const pause = () => new Promise((r) => setTimeout(r, 100));
+const withRoutes = (options) =>
+  startApp({ build: ({ config }) => ({ routes: photoRoutes({ config, ...options }) }) });
+
+test('an upload over the cap is refused while its body is still incomplete', async () => {
+  const t = await startApp({
+    configExtra: { maxPhotosPerMessage: 1 },
+    build: ({ config }) => ({ routes: photoRoutes({ config }) }),
+  });
+  try {
+    const photo = await jpeg();
+    const first = partialUpload(t, 'alice', photo);
+    await pause();
+    // The first upload holds the only place although none of it is stored yet.
+    const second = partialUpload(t, 'alice', photo);
+    assert.equal((await second.response).status, 429);
+    second.abort();
+    first.finish();
+    assert.equal((await first.response).status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test('an abandoned upload gives its place back', async () => {
+  const t = await startApp({
+    configExtra: { maxPhotosPerMessage: 1 },
+    build: ({ config }) => ({ routes: photoRoutes({ config }) }),
+  });
+  try {
+    const gone = partialUpload(t, 'alice', await jpeg());
+    await pause();
+    gone.abort();
+    await pause();
+    assert.equal((await t.call('alice', 'POST', '/api/photos', await jpeg())).status, 200);
   } finally {
     await t.close();
   }
