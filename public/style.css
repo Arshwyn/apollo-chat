@@ -537,16 +537,15 @@ button:disabled {
   list-style: none;
 }
 .log-row {
-  display: flex;
-  /* wrap lets align-content centre the shared baseline in the row's height */
-  flex-wrap: wrap;
+  display: grid;
+  /* a long date wraps in its own column; the count stays on its first line */
+  grid-template-columns: 1fr auto;
   align-content: center;
-  justify-content: space-between;
   align-items: baseline;
   gap: var(--space-3);
   width: 100%;
   min-height: 52px;
-  padding: 0 var(--space-1);
+  padding: var(--space-2) var(--space-1);
   text-align: left;
   border: 0;
   border-bottom: 1px solid var(--line);
