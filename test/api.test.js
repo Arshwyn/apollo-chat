@@ -262,3 +262,19 @@ test('framing is refused by default and allowed only for the configured origin',
     await again.close();
   }
 });
+
+test('two app instances in one process each keep their own framing policy', async () => {
+  const framed = await startApp({ configExtra: { embedAncestor: 'https://hub.example.com' } });
+  const plain = await startApp();
+  try {
+    const csp = async (t, path) =>
+      (await t.call('alice', 'GET', path)).headers.get('content-security-policy');
+    for (const path of ['/api/me', '/', '/nope']) {
+      assert.match(await csp(framed, path), /frame-ancestors https:\/\/hub\.example\.com;/, path);
+      assert.match(await csp(plain, path), /frame-ancestors 'none';/, path);
+    }
+  } finally {
+    await framed.close();
+    await plain.close();
+  }
+});

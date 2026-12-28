@@ -1,9 +1,9 @@
 import { HttpError } from './errors.js';
-import { readJson, SECURITY_HEADERS } from './server.js';
+import { readJson } from './server.js';
 
-function sse(res, runHandle) {
+function sse(res, headers, runHandle) {
   res.writeHead(200, {
-    ...SECURITY_HEADERS,
+    ...headers,
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Accel-Buffering': 'no',
@@ -25,7 +25,7 @@ export function chatRoutes({ runs }) {
     [
       'POST',
       '/api/conversations/:id/messages',
-      async ({ req, res, user, params }) => {
+      async ({ req, res, user, params, headers }) => {
         const body = await readJson(req);
         if (body.photoIds !== undefined && !Array.isArray(body.photoIds))
           throw new HttpError(400, 'invalid photos');
@@ -36,15 +36,15 @@ export function chatRoutes({ runs }) {
           photoIds: body.photoIds || [],
           timeZone: body.timeZone,
         });
-        await sse(res, handle);
+        await sse(res, headers, handle);
       },
     ],
     [
       'POST',
       '/api/conversations/:id/retry',
-      async ({ req, res, user, params }) => {
+      async ({ req, res, user, params, headers }) => {
         const body = await readJson(req);
-        await sse(res, runs.retry({ user, conversationId: params.id, timeZone: body.timeZone }));
+        await sse(res, headers, runs.retry({ user, conversationId: params.id, timeZone: body.timeZone }));
       },
     ],
     [
