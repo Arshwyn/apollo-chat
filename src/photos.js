@@ -15,43 +15,62 @@ const processing = new Map();
 export async function readBuffer(req, limit) {
   const chunks = [];
   let size = 0;
-  for await (const c of req) {
-    size += c.length;
-    if (size > limit) throw new HttpError(413, 'image too large');
-    chunks.push(c);
+  try {
+    for await (const c of req) {
+      size += c.length;
+      if (size > limit) throw new HttpError(413, 'image too large');
+      chunks.push(c);
+    }
+  } catch (e) {
+    // A client that goes away mid-upload is not a server error.
+    if (e instanceof HttpError || !req.aborted) throw e;
+    throw new HttpError(400, 'upload interrupted');
   }
   return Buffer.concat(chunks);
+}
+
+// Takes one place under the user's unsent-photo cap, or throws 429. There is no await, so neither a user at
+// the cap nor a burst of concurrent uploads costs any reading or processing beyond the cap. The place is held
+// until `release` (safe to call twice), which `store` also does once the photo is counted on disk.
+function reservePhoto({ dataDir, user, maxPhotos }) {
+  const p = ensureUserDirs(dataDir, user);
+  const active = processing.get(p.tmp) ?? 0;
+  const pending = fs.readdirSync(p.tmp).filter((n) => n.startsWith('stg-')).length;
+  if (pending + active >= maxPhotos) throw new HttpError(429, 'too many unsent photos');
+  processing.set(p.tmp, active + 1);
+  let held = true;
+  const release = () => {
+    if (!held) return;
+    held = false;
+    const left = processing.get(p.tmp) - 1;
+    if (left) processing.set(p.tmp, left);
+    else processing.delete(p.tmp);
+  };
+  const store = async (buffer) => {
+    try {
+      let clean;
+      try {
+        clean = await sanitizeImage(buffer);
+      } catch (e) {
+        if (e instanceof ImageError) throw new HttpError(e.status, e.message);
+        throw e;
+      }
+      const id = crypto.randomBytes(16).toString('hex');
+      const dir = path.join(p.tmp, `stg-${id}`);
+      fs.mkdirSync(dir, { mode: 0o700 });
+      fs.writeFileSync(path.join(dir, `${id}.${clean.ext}`), clean.buffer, { mode: 0o600 });
+      return id;
+    } finally {
+      release();
+    }
+  };
+  return { store, release };
 }
 
 // Stage one sanitised photo under users/<user>/tmp/stg-<id>/. Photos are transient: they exist only
 // until the run that uses them succeeds (or the TTL sweep removes them).
 export async function stagePhoto({ dataDir, user, buffer, maxPhotos = DEFAULT_MAX_PHOTOS }) {
-  const p = ensureUserDirs(dataDir, user);
-  // Checked and reserved before the image is decoded, with no await in between, so that neither a user at
-  // the cap nor a burst of concurrent uploads costs any processing beyond the cap.
-  const active = processing.get(p.tmp) ?? 0;
-  const pending = fs.readdirSync(p.tmp).filter((n) => n.startsWith('stg-')).length;
-  if (pending + active >= maxPhotos) throw new HttpError(429, 'too many unsent photos');
-  processing.set(p.tmp, active + 1);
-  try {
-    let clean;
-    try {
-      clean = await sanitizeImage(buffer);
-    } catch (e) {
-      if (e instanceof ImageError) throw new HttpError(e.status, e.message);
-      throw e;
-    }
-    const id = crypto.randomBytes(16).toString('hex');
-    const dir = path.join(p.tmp, `stg-${id}`);
-    fs.mkdirSync(dir, { mode: 0o700 });
-    fs.writeFileSync(path.join(dir, `${id}.${clean.ext}`), clean.buffer, { mode: 0o600 });
-    return id;
-  } finally {
-    // The written photo is counted on disk from here on, so its reserved place is given back.
-    const left = processing.get(p.tmp) - 1;
-    if (left) processing.set(p.tmp, left);
-    else processing.delete(p.tmp);
-  }
+  return reservePhoto({ dataDir, user, maxPhotos }).store(buffer);
 }
 
 // The staged directory of one of the caller's own photos. The id must be 32 lowercase hex characters, the
@@ -101,14 +120,17 @@ export function photoRoutes({ config }) {
       'POST',
       '/api/photos',
       async ({ req, user }) => {
-        const buffer = await readBuffer(req, MAX_IMAGE_BYTES);
-        const id = await stagePhoto({
+        // The place under the cap is taken before any of the body is read.
+        const place = reservePhoto({
           dataDir: config.dataDir,
           user,
-          buffer,
           maxPhotos: config.maxPhotosPerMessage,
         });
-        return { photoId: id };
+        try {
+          return { photoId: await place.store(await readBuffer(req, MAX_IMAGE_BYTES)) };
+        } finally {
+          place.release();
+        }
       },
     ],
     [
