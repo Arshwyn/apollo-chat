@@ -45,23 +45,32 @@ export function dayfileRoutes({ gateway }) {
           if (limit < 1 || limit > MAX_DAYS) throw new HttpError(400, 'invalid limit');
         }
         if (before !== null && !isRealDate(before)) throw new HttpError(400, 'invalid date');
-        let days;
-        try {
-          days = await gateway.listDayfiles({ user, limit, before: before || undefined });
-        } catch (e) {
-          throw mapError(e);
-        }
-        if (!Array.isArray(days)) throw bad();
-        const clean = days.map((d) => {
-          const ok =
-            d &&
-            isRealDate(d.date) &&
-            Array.isArray(d.files) &&
-            d.files.every((f) => typeof f === 'string' && NAME.test(f));
-          if (!ok) throw bad();
-          return { date: d.date, files: d.files };
-        });
-        return { days: clean, next: clean.length >= limit ? clean.at(-1).date : null };
+        const fetchDays = async (count, cursor) => {
+          let days;
+          try {
+            days = await gateway.listDayfiles({ user, limit: count, before: cursor });
+          } catch (e) {
+            throw mapError(e);
+          }
+          if (!Array.isArray(days)) throw bad();
+          return days.map((d) => {
+            const ok =
+              d &&
+              isRealDate(d.date) &&
+              Array.isArray(d.files) &&
+              d.files.every((f) => typeof f === 'string' && NAME.test(f));
+            if (!ok) throw bad();
+            return { date: d.date, files: d.files };
+          });
+        };
+        // A cursor is returned only when an older day really exists: one extra day is asked for. At the
+        // gateway's ceiling there is no room for it, so a full page is followed by a one-day probe.
+        const found = await fetchDays(Math.min(limit + 1, MAX_DAYS), before || undefined);
+        const page = found.slice(0, limit);
+        let more = found.length > limit;
+        if (limit === MAX_DAYS && page.length === limit)
+          more = (await fetchDays(1, page.at(-1).date)).length > 0;
+        return { days: page, next: more ? page.at(-1).date : null };
       },
     ],
     [

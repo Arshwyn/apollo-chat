@@ -77,17 +77,18 @@ test('list returns days, a cursor when the page is full, and no-store', async ()
     { date: '2026-11-05', files: ['day.md'] },
     { date: '2026-11-04', files: ['day.md', 'morning.md'] },
   ];
-  const { t, gw } = await app({ list: () => days });
+  const older = { date: '2026-11-03', files: ['day.md'] };
+  const { t, gw } = await app({ list: (req) => [...days, older].slice(0, req.limit) });
   try {
     const full = await t.call('alice', 'GET', '/api/dayfiles?limit=2&before=2026-11-06');
     assert.equal(full.status, 200);
     assert.deepEqual(full.json, { days, next: '2026-11-04' });
     assert.equal(full.headers.get('cache-control'), 'no-store');
-    assert.deepEqual(gw.calls[0][1], { user: 'alice', limit: 2, before: '2026-11-06' });
+    assert.deepEqual(gw.calls[0][1], { user: 'alice', limit: 3, before: '2026-11-06' });
     const part = await t.call('alice', 'GET', '/api/dayfiles?limit=3');
     assert.equal(part.json.next, null);
     const dflt = await t.call('alice', 'GET', '/api/dayfiles');
-    assert.equal(gw.calls.at(-1)[1].limit, 30);
+    assert.equal(gw.calls.at(-1)[1].limit, 31);
     assert.equal(dflt.json.next, null);
   } finally {
     await t.close();
@@ -208,5 +209,37 @@ test('app log lines carry only the route template, never dates, names or content
     assert.ok(lines.some((l) => l.includes('/api/dayfiles/:date/:name')));
   } finally {
     await t.close();
+  }
+});
+
+// Newest-first days with the gateway's own paging rules: `before` is exclusive and `limit` is at most 100.
+function pagedDays(count) {
+  const days = Array.from({ length: count }, (_, i) => ({
+    date: new Date(Date.UTC(2026, 10, 5 - i)).toISOString().slice(0, 10),
+    files: ['day.md'],
+  }));
+  return ({ limit, before }) => {
+    assert.ok(limit >= 1 && limit <= 100, `limit ${limit}`);
+    return days.filter((d) => !before || d.date < before).slice(0, limit);
+  };
+}
+
+test('no cursor is returned when no older day exists, at any limit', async () => {
+  for (const limit of [1, 2, 30, 99, 100]) {
+    for (const [count, more] of [
+      [0, false],
+      [limit, false],
+      [limit + 1, true],
+    ]) {
+      const { t } = await app({ list: pagedDays(count) });
+      try {
+        const r = await t.call('alice', 'GET', `/api/dayfiles?limit=${limit}`);
+        assert.equal(r.status, 200);
+        assert.equal(r.json.days.length, Math.min(count, limit));
+        assert.equal(r.json.next, more ? r.json.days.at(-1).date : null, `limit ${limit}, ${count} days`);
+      } finally {
+        await t.close();
+      }
+    }
   }
 });
