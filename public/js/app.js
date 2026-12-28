@@ -238,6 +238,7 @@ async function openConversation(id) {
   const last = data.messages[data.messages.length - 1];
   if (last && last.status === 'running') watchRunning(id);
   else setBusy(false);
+  await announceReady();
 }
 
 function addOlderButton() {
@@ -449,15 +450,33 @@ window.addEventListener('online', syncOnline);
 window.addEventListener('offline', syncOnline);
 syncOnline();
 
+// Photo limits and the embed signal both come from /api/me, so a failed first load asks for them again.
+async function loadSession() {
+  if (limits) return;
+  const me = await api.me();
+  limits = me.limits;
+  signal = createEmbedSignal(me.embedParent);
+}
+
+// Tells a hosting page the app is usable, once, after whichever chat load succeeds first.
+let announced = false;
+async function announceReady() {
+  try {
+    await loadSession();
+  } catch {
+    return; // the next chat load tries again
+  }
+  if (announced) return;
+  announced = true;
+  signal.ready();
+}
+
 (async function init() {
   try {
-    const me = await api.me();
-    limits = me.limits;
-    signal = createEmbedSignal(me.embedParent);
+    await loadSession();
     await loadConversations();
     if (state.convs.length) await openConversation(state.convs[0].id);
     else await newConversation();
-    signal.ready();
   } catch {
     note('Could not load your chats.', 'err');
   }
