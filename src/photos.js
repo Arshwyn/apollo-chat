@@ -11,6 +11,8 @@ import { createUploadGate } from './uploadGate.js';
 export const MAX_MESSAGE_PHOTO_BYTES = 25 * 1024 * 1024;
 // How long a granted upload may take to send its body; a stalled one must not keep its slot.
 export const UPLOAD_BODY_TIMEOUT_MS = 60_000;
+export const UPLOADS_PER_WINDOW = 60;
+export const UPLOAD_WINDOW_MS = 10 * 60 * 1000;
 const PHOTO_ID = /^[0-9a-f]{32}$/;
 // Uploads still being processed, per user tmp folder. Each one holds a place under the unsent-photo cap.
 const processing = new Map();
@@ -42,6 +44,21 @@ export function readBuffer(req, limit, timeoutMs = UPLOAD_BODY_TIMEOUT_MS) {
     const timer = setTimeout(() => finish(new HttpError(408, 'upload timed out')), timeoutMs);
     req.on('data', onData).on('end', onEnd).on('error', onError).on('close', onClose);
   });
+}
+
+// Sliding window of accepted uploads per user. `check` throws 429 when the window is full; `record` counts one.
+function createUploadRate(now) {
+  const byUser = new Map();
+  const recent = (user) => (byUser.get(user) ?? []).filter((t) => t > now() - UPLOAD_WINDOW_MS);
+  return {
+    check(user) {
+      if (recent(user).length >= UPLOADS_PER_WINDOW)
+        throw new HttpError(429, 'too many photo uploads, try again in a few minutes');
+    },
+    record(user) {
+      byUser.set(user, [...recent(user), now()]);
+    },
+  };
 }
 
 // Takes one place under the user's unsent-photo cap, or throws 429. There is no await, so neither a user at
@@ -129,19 +146,22 @@ export function claimPhotos({ dataDir, user, runId, photoIds, maxPhotos = DEFAUL
   return paths;
 }
 
-export function photoRoutes({ config, bodyTimeoutMs = UPLOAD_BODY_TIMEOUT_MS }) {
+export function photoRoutes({ config, bodyTimeoutMs = UPLOAD_BODY_TIMEOUT_MS, now = Date.now }) {
   const acquire = createUploadGate();
+  const rate = createUploadRate(now);
   return [
     [
       'POST',
       '/api/photos',
       async ({ req, res, user }) => {
-        // The place under the cap is taken before any of the body is read.
+        // The rate limit and the place under the cap are checked before any of the body is read.
+        rate.check(user);
         const place = reservePhoto({
           dataDir: config.dataDir,
           user,
           maxPhotos: config.maxPhotosPerMessage,
         });
+        rate.record(user);
         const gone = new AbortController();
         res.once('close', () => gone.abort());
         let done;
