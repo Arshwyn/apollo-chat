@@ -156,3 +156,12 @@ test('the composer takes its photo limits from the server, with no count or byte
   assert.doesNotMatch(src, /\bMAX_PHOTOS\b|\bMAX_BYTES\b|10 \* 1024/);
   assert.doesNotMatch(src, /\b(?:at most|larger than) \d/i);
 });
+
+test('a line of hashes and nothing but spacing is shown as written, not as an empty heading', () => {
+  for (const line of ['#  ', '##\t\t', '####    ']) {
+    const blocks = formatText(line);
+    assert.equal(blocks.length, 1, JSON.stringify(line));
+    assert.equal(blocks[0].type, 'p');
+    assert.equal(blocks[0].lines[0].map((p) => p.text).join(''), line);
+  }
+});
