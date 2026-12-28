@@ -121,10 +121,11 @@ export function createApp({
         return sendJson(res, headers, 200, { ok: true });
       }
       user = await authenticate(req);
-      if (!READ_METHODS.has(req.method) && fromElsewhere(req)) throw new HttpError(403, 'forbidden');
       const m = match(req.method, url.pathname);
+      // Named before the origin check, so a refusal is logged against its route.
+      if (m.route) routeName = m.route.template;
+      if (!READ_METHODS.has(req.method) && fromElsewhere(req)) throw new HttpError(403, 'forbidden');
       if (m.route) {
-        routeName = m.route.template;
         const out = await m.route.handler({ req, res, user, params: m.params, url, headers });
         if (out !== undefined && !res.headersSent) sendJson(res, headers, 200, out);
         return;
