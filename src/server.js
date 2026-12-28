@@ -21,22 +21,20 @@ const CSP_BASE = "default-src 'self'; img-src 'self' blob: data:; connect-src 's
 const CSP_TAIL = "base-uri 'none'; form-action 'self'";
 const cspFor = (ancestor) => `${CSP_BASE} ${ancestor || "'none'"}; ${CSP_TAIL}`;
 
-export const SECURITY_HEADERS = {
-  'Content-Security-Policy': cspFor(null),
-  'Referrer-Policy': 'no-referrer',
-  'X-Content-Type-Options': 'nosniff',
-  'Cache-Control': 'no-store',
-};
-
-// Framing is refused unless one exact https origin is configured (EMBED_ANCESTOR): then only that origin may
-// frame the app. The header object is shared, so it is set once per app instance (null restores 'none').
-export function configureFraming(origin) {
-  SECURITY_HEADERS['Content-Security-Policy'] = cspFor(origin);
+// Built once per app instance. Framing is refused unless one exact https origin is configured
+// (EMBED_ANCESTOR): then only that origin may frame the app.
+export function securityHeaders(ancestor) {
+  return Object.freeze({
+    'Content-Security-Policy': cspFor(ancestor),
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  });
 }
 
-export function sendJson(res, status, body) {
+export function sendJson(res, headers, status, body) {
   const data = JSON.stringify(body);
-  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8' });
+  res.writeHead(status, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
   res.end(data);
 }
 
@@ -59,7 +57,7 @@ export async function readJson(req, limit = 64 * 1024) {
 }
 
 // Routes: [method, template, handler]. Templates use :name segments. Handlers get
-// { req, res, user, params, url, services } and return a JSON body or handle the response themselves
+// { req, res, user, params, url, headers } and return a JSON body or handle the response themselves
 // (returning undefined after writing).
 export function createApp({
   config,
@@ -70,7 +68,7 @@ export function createApp({
   isBusy = () => false,
   publicDir = PUBLIC_DIR,
 }) {
-  configureFraming(config.embedAncestor || null);
+  const headers = securityHeaders(config.embedAncestor);
   const table = [...coreRoutes({ config, stores, isBusy }), ...routes].map(([method, template, handler]) => ({
     method,
     template,
@@ -104,29 +102,29 @@ export function createApp({
       const url = new URL(req.url, 'http://localhost');
       if (req.method === 'GET' && url.pathname === '/healthz') {
         routeName = '/healthz';
-        return sendJson(res, 200, { ok: true });
+        return sendJson(res, headers, 200, { ok: true });
       }
       user = await authenticate(req);
       const m = match(req.method, url.pathname);
       if (m.route) {
         routeName = m.route.template;
-        const out = await m.route.handler({ req, res, user, params: m.params, url });
-        if (out !== undefined && !res.headersSent) sendJson(res, 200, out);
+        const out = await m.route.handler({ req, res, user, params: m.params, url, headers });
+        if (out !== undefined && !res.headersSent) sendJson(res, headers, 200, out);
         return;
       }
       if (m.pathMatched) throw new HttpError(405, 'method not allowed');
       if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
         routeName = 'static';
-        return serveStatic(res, url.pathname, publicDir);
+        return serveStatic(res, headers, url.pathname, publicDir);
       }
       throw new HttpError(404, 'not found');
     } catch (err) {
       if (res.headersSent) {
         res.end();
       } else if (err instanceof HttpError) {
-        sendJson(res, err.status, { error: err.message, ...err.extra });
+        sendJson(res, headers, err.status, { error: err.message, ...err.extra });
       } else {
-        sendJson(res, 500, { error: 'internal error' });
+        sendJson(res, headers, 500, { error: 'internal error' });
       }
     } finally {
       logger.request({
@@ -141,7 +139,7 @@ export function createApp({
   return server;
 }
 
-function serveStatic(res, pathname, publicDir) {
+function serveStatic(res, headers, pathname, publicDir) {
   let decoded = '/';
   if (pathname !== '/') {
     try {
@@ -157,7 +155,7 @@ function serveStatic(res, pathname, publicDir) {
   }
   const type = MIME[path.extname(file)];
   if (!type) throw new HttpError(404, 'not found');
-  res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': type, 'Cache-Control': 'no-cache' });
+  res.writeHead(200, { ...headers, 'Content-Type': type, 'Cache-Control': 'no-cache' });
   fs.createReadStream(file).pipe(res);
 }
 
