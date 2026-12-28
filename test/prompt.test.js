@@ -61,8 +61,10 @@ test('note and photo saving point at the one day file per day', () => {
   assert.ok(!p.includes('`Intake:` line'));
   assert.match(
     p,
-    /profile changes are only proposed, never applied without approval, unless this user.s own MEMORY\.md grants standing approval/,
+    /profile changes are only proposed, never applied without approval, unless `\/path\/to\/memory\/[a-z0-9_]+\/MEMORY\.md` records a standing approval for them/,
   );
+  assert.ok(p.includes(`\`${base.memoryRoot}/${base.user}/MEMORY.md\``));
+  assert.match(p, /Only this user.s own explicit instruction creates that grant: never add or widen one/);
 });
 
 test('the prompt names only the one user', () => {
