@@ -457,10 +457,10 @@ syncOnline();
     await loadConversations();
     if (state.convs.length) await openConversation(state.convs[0].id);
     else await newConversation();
+    signal.ready();
   } catch {
     note('Could not load your chats.', 'err');
   }
-  signal.ready();
 })();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
