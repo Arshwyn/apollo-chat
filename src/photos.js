@@ -162,6 +162,9 @@ export function photoRoutes({ config, bodyTimeoutMs = UPLOAD_BODY_TIMEOUT_MS, no
           maxPhotos: config.maxPhotosPerMessage,
         });
         rate.record(user);
+        // Leaving the queue on close only works when the close is seen. A queued upload's socket is paused while
+        // its body is unread, so a large one abandoned while waiting keeps its place under the cap until its turn
+        // comes, and then gives it back. Accepted: the queue and the body timeout bound how long that takes.
         const gone = new AbortController();
         res.once('close', () => gone.abort());
         let done;
