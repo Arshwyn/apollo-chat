@@ -372,3 +372,59 @@ test('an abandoned upload gives its place back', async () => {
     await t.close();
   }
 });
+
+test('further uploads wait their turn, and another user is not stuck behind them', async () => {
+  const t = await withPhotos();
+  try {
+    const photo = await jpeg();
+    const alice = [1, 2, 3].map(() => partialUpload(t, 'alice', photo));
+    await pause();
+    // Two of alice's are being read and the third waits, so bob gets the last slot.
+    assert.equal((await t.call('bob', 'POST', '/api/photos', photo)).status, 200);
+    let third = null;
+    alice[2].finish();
+    alice[2].response.then((r) => (third = r));
+    await pause();
+    assert.equal(third, null, 'the third upload is not processed while two are running');
+    alice[0].finish();
+    alice[1].finish();
+    for (const u of alice) assert.equal((await u.response).status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test('a full message of photos sent at once all uploads', async () => {
+  const t = await startApp({
+    configExtra: { maxPhotosPerMessage: 16 },
+    build: ({ config }) => ({ routes: photoRoutes({ config }) }),
+  });
+  try {
+    const heic = fs.readFileSync(new URL('./fixtures/heic-plain.heic', import.meta.url));
+    const bodies = [heic, heic, heic];
+    while (bodies.length < 16) bodies.push(await jpeg(10 + bodies.length));
+    const results = await Promise.all(bodies.map((b) => t.call('alice', 'POST', '/api/photos', b)));
+    assert.deepEqual(
+      results.map((r) => r.status),
+      bodies.map(() => 200),
+    );
+  } finally {
+    await t.close();
+  }
+});
+
+test('a stalled body is dropped after the timeout and frees its slot and place', async () => {
+  const t = await startApp({
+    configExtra: { maxPhotosPerMessage: 2 },
+    build: ({ config }) => ({ routes: photoRoutes({ config, bodyTimeoutMs: 200 }) }),
+  });
+  try {
+    const photo = await jpeg();
+    const stalled = [partialUpload(t, 'alice', photo), partialUpload(t, 'alice', photo)];
+    for (const u of stalled) assert.equal((await u.response).status, 408);
+    for (const u of stalled) u.abort();
+    assert.equal((await t.call('alice', 'POST', '/api/photos', photo)).status, 200);
+  } finally {
+    await t.close();
+  }
+});
