@@ -397,7 +397,8 @@ function addPreview(file) {
       URL.revokeObjectURL(photo.url);
       wrap.remove();
       const e = photo.error;
-      note(e instanceof ApiError && e.status === 415 ? e.message : 'Could not upload that photo.', 'err');
+      const reason = e instanceof ApiError && (e.status === 415 || e.status === 429);
+      note(reason ? e.message : 'Could not upload that photo.', 'err');
     }
   });
 }

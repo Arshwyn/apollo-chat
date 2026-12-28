@@ -428,3 +428,23 @@ test('a stalled body is dropped after the timeout and frees its slot and place',
     await t.close();
   }
 });
+
+test('each user has an upload rate limit that slides with the clock', async () => {
+  let clock = 0;
+  const t = await withRoutes({ now: () => clock });
+  try {
+    const upload = (user) => t.call(user, 'POST', '/api/photos', Buffer.from('not an image'));
+    // Refused by the image check, but each was accepted and read, so each counts.
+    for (let i = 0; i < 60; i++) assert.equal((await upload('alice')).status, 415);
+    const over = partialUpload(t, 'alice', await jpeg());
+    const refused = await over.response;
+    assert.equal(refused.status, 429);
+    assert.match(refused.json.error, /too many photo uploads/);
+    over.abort();
+    assert.equal((await upload('bob')).status, 415);
+    clock += 10 * 60 * 1000;
+    assert.equal((await upload('alice')).status, 415);
+  } finally {
+    await t.close();
+  }
+});

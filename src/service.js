@@ -22,7 +22,7 @@ export function buildService({ config, authenticate, gateway, logger, now }) {
     authenticate,
     stores,
     logger,
-    routes: [...photoRoutes({ config }), ...chatRoutes({ runs }), ...dayfileRoutes({ gateway })],
+    routes: [...photoRoutes({ config, now }), ...chatRoutes({ runs }), ...dayfileRoutes({ gateway })],
     isBusy: (user) => runs.isBusy(user),
   });
   const stopSweeper = startSweeper({
