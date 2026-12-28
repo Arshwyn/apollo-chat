@@ -72,7 +72,7 @@ $('open-logs').addEventListener('click', () => {
   logs.open();
 });
 
-const staged = createStagedPhotos({ api });
+const staged = createStagedPhotos({ api, maxPhotos: () => limits?.maxPhotos ?? Infinity });
 const state = { conv: null, convs: [], busy: false, oldest: null, poll: null };
 
 function note(text, cls = '') {

@@ -139,3 +139,74 @@ test('a photo still uploading when a message is taken for sending is deleted onc
   assert.deepEqual(api.calls.deleted, ['id2'], 'the late upload is deleted; the sent one is not');
   assert.equal(s.count(), 0);
 });
+
+// A server with a cap on unsent photos: an upload holds a place from its start until it is deleted.
+function cappedApi(max) {
+  const held = new Set();
+  const pending = [];
+  let n = 0;
+  return {
+    held,
+    pending,
+    uploadPhoto: () => {
+      if (held.size >= max) return Promise.reject(new Error('429'));
+      const id = `id${++n}`;
+      held.add(id);
+      return new Promise((resolve) => pending.push(() => resolve({ photoId: id })));
+    },
+    deletePhoto: async (id) => {
+      await tick();
+      held.delete(id);
+    },
+  };
+}
+
+test('at the cap, a new photo waits for a removed one that is still uploading to be deleted', async () => {
+  const api = cappedApi(2);
+  const s = createStagedPhotos({ api, maxPhotos: () => 2 });
+  s.add('f1');
+  const second = s.add('f2');
+  await tick();
+  s.remove(second.entry);
+  const third = s.add('f3');
+  await tick();
+  assert.equal(api.pending.length, 2, 'not sent while the removed one still holds its place');
+  assert.equal(s.hasPending(), true);
+  api.pending[1]();
+  await tick();
+  await tick();
+  assert.equal(api.pending.length, 3);
+  api.pending[2]();
+  assert.equal(await third.settled, 'ready');
+  assert.deepEqual([...api.held], ['id1', 'id3']);
+});
+
+test('a photo removed while it waits for a place is never uploaded', async () => {
+  const api = cappedApi(1);
+  const s = createStagedPhotos({ api, maxPhotos: () => 1 });
+  const first = s.add('f1');
+  await tick();
+  s.remove(first.entry);
+  const second = s.add('f2');
+  await tick();
+  s.remove(second.entry);
+  api.pending[0]();
+  assert.equal(await second.settled, 'removed');
+  assert.equal(api.pending.length, 1);
+  assert.equal(api.held.size, 0);
+});
+
+test('at the cap, a new photo also waits for the delete of a finished upload', async () => {
+  const api = cappedApi(1);
+  const s = createStagedPhotos({ api, maxPhotos: () => 1 });
+  const first = s.add('f1');
+  await tick();
+  api.pending[0]();
+  await first.settled;
+  s.remove(first.entry);
+  const second = s.add('f2');
+  await tick();
+  await tick();
+  api.pending[1]();
+  assert.equal(await second.settled, 'ready');
+});

@@ -2,9 +2,16 @@
 // this tracks every upload (including ones still in flight) and makes sure a photo that is removed, replaced
 // or abandoned is deleted on the server as soon as its id is known. `api` needs uploadPhoto(file) and
 // deletePhoto(id); deletion failures are ignored (the server also sweeps unsent photos after about an hour).
-export function createStagedPhotos({ api }) {
+// A removed photo keeps its place under the server's unsent-photo cap (`maxPhotos`) until it is deleted, so
+// a new upload that would not fit waits for the removed ones to be gone.
+export function createStagedPhotos({ api, maxPhotos = () => Infinity }) {
   let items = [];
+  const leaving = new Set();
   const quietDelete = (id) => Promise.resolve(api.deletePhoto(id)).catch(() => {});
+  const track = (gone) => {
+    leaving.add(gone);
+    gone.then(() => leaving.delete(gone));
+  };
 
   return {
     // Starts the upload. `extra` is copied onto the entry (e.g. a preview url). `settled` resolves to
@@ -12,12 +19,18 @@ export function createStagedPhotos({ api }) {
     add(file, extra = {}) {
       const entry = { id: null, removed: false, ...extra };
       items.push(entry);
-      const settled = Promise.resolve()
-        .then(() => api.uploadPhoto(file))
+      const room = items.length + leaving.size > maxPhotos() ? Promise.all(leaving) : null;
+      const upload = () => {
+        if (entry.removed) return null;
+        entry.sent = true;
+        return api.uploadPhoto(file);
+      };
+      const settled = Promise.resolve(room)
+        .then(upload)
         .then(
-          (r) => {
+          async (r) => {
             if (entry.removed) {
-              quietDelete(r?.photoId);
+              if (r) await quietDelete(r.photoId);
               return 'removed';
             }
             entry.id = r.photoId;
@@ -29,6 +42,7 @@ export function createStagedPhotos({ api }) {
             return entry.removed ? 'removed' : 'failed';
           },
         );
+      entry.settled = settled;
       return { entry, settled };
     },
     // The person took the photo off the message. Deleted now if the id is known, else when the upload ends.
@@ -36,7 +50,8 @@ export function createStagedPhotos({ api }) {
       items = items.filter((i) => i !== entry);
       if (entry.removed) return;
       entry.removed = true;
-      if (entry.id) quietDelete(entry.id);
+      if (entry.id) track(quietDelete(entry.id));
+      else if (entry.sent) track(entry.settled);
     },
     count: () => items.length,
     hasPending: () => items.some((i) => !i.id),
